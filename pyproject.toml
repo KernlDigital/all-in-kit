@@ -1,0 +1,18 @@
+[project]
+name = "allin"
+version = "2026.12.4"
+description = "Build and test bots for All In, the pokerbot tournament"
+readme = "README.md"
+authors = [{ name = "Kernl Digital" }]
+requires-python = ">=3.11"
+dependencies = [
+    "numpy==2.4.6",
+    "pokerkit==0.7.7",
+]
+
+[project.scripts]
+allin = "allin.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.12,<0.13.0"]
+build-backend = "uv_build"
