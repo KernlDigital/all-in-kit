@@ -21,6 +21,7 @@ raises RunnerError out of the table, which can then be played again.
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import subprocess
 import sys
@@ -30,8 +31,9 @@ from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from io import BufferedIOBase
 from pathlib import Path
-from typing import IO, Literal, NoReturn, Protocol
+from typing import Literal, NoReturn, Protocol
 
 from allin.bot import Action, Bot, GameState
 from allin.hand import DIED, ERROR, TIMEOUT, BotProblem, EngineError, Timing
@@ -52,7 +54,7 @@ from allin.protocol import (
 class Limits:
     """What a bot may use. Times are in microseconds."""
 
-    decision_us: int = 1_000  # per decision: CPU time in the jail, wall time locally
+    decision_us: int = 1_000  # per decision: CPU time on the server, wall time locally
     backstop_us: int = 20_000  # wall time per decision, however little CPU it used
     stuck_us: int = 10_000  # spent on one unanswered request before the bot counts as stuck
     stuck_wall_us: int = 250_000  # the same, for a process timed by the wall clock (locally)
@@ -86,8 +88,8 @@ class ChannelClosed(Exception):
 
 
 class RunnerError(EngineError):
-    """A bot couldn't be run, through no fault of its own: its process couldn't be launched,
-    or its jail couldn't be set up. It stops the table, which can be played again."""
+    """A bot couldn't be run, through no fault of its own: its process couldn't be launched
+    or set up. It stops the table, which can be played again."""
 
 
 class BotProcess:
@@ -104,6 +106,12 @@ class BotProcess:
         self._popen = popen
         self._messages: queue.SimpleQueue = queue.SimpleQueue()
         self._closed = False
+        self._stopped_reading = False
+        # A bot that stops reading its requests mustn't block the engine on a full pipe.
+        # shortcut: Windows pipes can't be non-blocking before Python 3.12, and there only a
+        # bot's own local run could hang; drop the check once the kit needs 3.12.
+        if sys.platform != "win32":
+            os.set_blocking(popen.stdin.fileno(), False)
         self._kept = bytearray()
         self._cut = False
         self._output_bytes = limits.output_bytes
@@ -115,11 +123,16 @@ class BotProcess:
             thread.start()
 
     def send(self, message: dict) -> None:
+        data = encode(message)
         try:
-            self._popen.stdin.write(encode(message))
-            self._popen.stdin.flush()
+            written = os.write(self._popen.stdin.fileno(), data)
+        except BlockingIOError:
+            written = 0
         except (OSError, ValueError) as error:  # a broken pipe, or already closed
             raise ChannelClosed from error
+        if written < len(data):  # the pipe is full: the bot has stopped reading its requests
+            self._stopped_reading = True
+            raise ChannelClosed
 
     def receive(self, timeout_us: int) -> dict | ProtocolError | None:
         """The next reply, or None if none arrives within ``timeout_us``."""
@@ -167,6 +180,8 @@ class BotProcess:
         return None
 
     def exit_reason(self) -> str:
+        if self._stopped_reading:
+            return "stopped reading its requests"
         try:
             code = self._popen.wait(_EXIT_GRACE_S)
         except subprocess.TimeoutExpired:
@@ -187,12 +202,12 @@ class BotProcess:
 
     def output(self) -> str:
         """The captured prints and stderr; empty when output goes to the terminal."""
-        text = bytes(self._kept).decode("utf-8", errors="replace")
+        text = bytes(self._kept).decode("utf-8", errors="replace").replace("\0", "?")  # NULs upset stores
         if self._cut:
             text += f"\n[output cut at {self._output_bytes // 1024}KB]"
         return text
 
-    def _read_messages(self, pipe: IO[bytes], limit: int, most_unread: int) -> None:
+    def _read_messages(self, pipe: BufferedIOBase, limit: int, most_unread: int) -> None:
         """Split the bot's replies into lines and parse them.
 
         An over-long line becomes one ProtocolError, and the rest of it is skipped up to the
@@ -236,7 +251,7 @@ class BotProcess:
             pipe.close()
             self._messages.put(_END)
 
-    def _keep_output(self, pipe: IO[bytes], limit: int) -> None:
+    def _keep_output(self, pipe: BufferedIOBase, limit: int) -> None:
         try:
             while chunk := pipe.read1(_CHUNK):
                 room = limit - len(self._kept)  # never negative: no more than the limit is kept
@@ -318,6 +333,7 @@ class SandboxedBot(Bot):
         if self._start_failure is not None:
             self._died(hand, f"didn't start: {self._start_failure}")
         proc = self._process
+        assert proc is not None  # a start that didn't fail leaves a process
         try:
             self._drain(proc)
         except ChannelClosed:
@@ -360,8 +376,8 @@ class SandboxedBot(Bot):
     def close(self) -> None:
         """Kill the bot's process, and any a death failed to kill. Safe to call more than
         once, and never raises, so a table's result is never lost to its cleanup. A process
-        that still can't be killed is logged and left: ``allin.jail.remove_stale`` removes a
-        jailed one's cgroup, and everything in it, once no table is running."""
+        that still can't be killed is logged and left, for the server to clear away once no
+        table is running."""
         for proc in [*self._unkilled, self._process]:
             if proc is not None:
                 try:

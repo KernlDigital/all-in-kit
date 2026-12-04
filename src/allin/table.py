@@ -41,7 +41,7 @@ class TableResult:
 
 
 def play_table(bots: Sequence[Bot], seed: int, structure: Structure = EVENT_STRUCTURE) -> TableResult:
-    """Play a table. Pass fresh bots: the runner keeps using the same ones for every hand."""
+    """Play a table. Pass fresh bots: the same ones play every hand."""
     rng = random.Random(seed)
     seats = len(bots)
     stacks = [structure.starting_stack] * seats

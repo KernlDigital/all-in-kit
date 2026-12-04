@@ -19,7 +19,7 @@ class RandomBot(Bot):
         r = self.rng.random()
         if r < 0.25:
             return check_or_fold(state)
-        if r < 0.75 or state.min_raise_to is None:
+        if r < 0.75 or state.min_raise_to is None or state.max_raise_to is None:
             return Action.call()
         top = min(state.max_raise_to, max(state.min_raise_to, 2 * state.pot))
         return Action.raise_to(self.rng.randint(state.min_raise_to, top))
@@ -63,7 +63,7 @@ class TightAggressive(Bot):
 
 def raise_to(state: GameState, amount: int) -> Action:
     """Raise to about ``amount``, kept within the legal range; call if raising isn't allowed."""
-    if state.min_raise_to is None:
+    if state.min_raise_to is None or state.max_raise_to is None:
         return Action.call()
     return Action.raise_to(min(max(amount, state.min_raise_to), state.max_raise_to))
 

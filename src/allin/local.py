@@ -235,7 +235,8 @@ def _first_problems(match: Match, entrant: int) -> list[str]:
             number, hand, problem = found[0]
             name = match.lineup[entrant].name
             where = f"table {number}, hand {hand.hand_number}"
-            lines += ["", f"{name}: {len(found)} {kind}. The first, at {where}:", problem.detail.rstrip()]
+            detail = _printable(problem.detail.rstrip())
+            lines += ["", f"{name}: {len(found)} {kind}. The first, at {where}:", detail]
     return lines
 
 
@@ -285,5 +286,11 @@ def _describe(move: Move, labels: Sequence[str], problem: Problem | None, opened
     verb = {"fold": "folds", "check": "checks", "call": "calls"}.get(action.kind, raises)
     text = f"{labels[move.seat]} {verb}"
     if problem:
-        text += f" [{problem.kind}: {problem.detail.strip().splitlines()[-1]}]"
+        last_line = problem.detail.strip().splitlines()[-1:] or [""]
+        text += f" [{problem.kind}: {_printable(last_line[0])}]"
     return text
+
+
+def _printable(text: str) -> str:
+    """A bot's own words with control characters shown as ?, so they can't drive the terminal."""
+    return "".join(c if c.isprintable() or c in "\n\t" else "?" for c in text)

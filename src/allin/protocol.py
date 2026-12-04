@@ -63,12 +63,21 @@ def decode(line: bytes, limit: int = MAX_REPLY_BYTES) -> dict:
     try:
         message = json.loads(line.decode("utf-8"), parse_constant=_reject_constant)
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
-        if isinstance(error, ProtocolError):
-            raise
         raise ProtocolError(f"line is not JSON: {error}") from None
     if not isinstance(message, dict):
         raise ProtocolError("line is not a JSON object")
-    return message
+    return _clean(message)
+
+
+def _clean(value):
+    """A lone surrogate (JSON like "\\ud800") can't be encoded, stored or sent on, so it becomes ?."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, list):
+        return [_clean(item) for item in value]
+    if isinstance(value, dict):
+        return {_clean(key): _clean(item) for key, item in value.items()}
+    return value
 
 
 def state_to_json(state: GameState) -> dict:

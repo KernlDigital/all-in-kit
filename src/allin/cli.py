@@ -34,9 +34,11 @@ def main(argv: list[str] | None = None) -> int:
     if serve_cli:
         serve_cli.register(commands)
     args = parser.parse_args(argv)
-    if args.command != "play":
+    if serve_cli and args.command != "play":
         return serve_cli.run(args)
 
+    if args.tables < 1:
+        parser.error("--tables must be at least 1")
     if args.show is not None and not 1 <= args.show <= args.tables:
         parser.error(f"--show must be between 1 and {args.tables}")
     try:

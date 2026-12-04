@@ -9,7 +9,6 @@ it had to fix.
 from __future__ import annotations
 
 import math
-import numbers
 import random
 import time
 import traceback
@@ -240,11 +239,13 @@ def legalise(reply: object, state: GameState) -> tuple[Action, tuple[str, str] |
     if reply.kind != RAISE:
         return give_up, (INVALID, f"unknown action {reply.kind!r}")
     amount = reply.amount
-    if not (isinstance(amount, numbers.Real) and math.isfinite(amount)):
+    try:
+        chips = math.floor(amount)  # refuses text, NaN and infinities, and takes ints of any size
+    except (TypeError, ValueError, OverflowError):
         return give_up, (INVALID, f"raise to {amount!r} isn't a number of chips")
-    if state.min_raise_to is None:
+    if state.min_raise_to is None or state.max_raise_to is None:
         return passive, (ADJUSTED, f"raised when raising wasn't allowed, so {passive.kind}ed")
-    legal = min(max(int(amount), state.min_raise_to), state.max_raise_to)
+    legal = min(max(chips, state.min_raise_to), state.max_raise_to)
     if legal != amount:
         allowed = f"{state.min_raise_to} to {state.max_raise_to}"
         return Action.raise_to(legal), (ADJUSTED, f"raise to {amount} became {legal} (allowed: {allowed})")

@@ -38,7 +38,7 @@ How it's run on the night:
 - It can import the standard library, allin and numpy, nothing else.
 - It gets 1 second of computing time to start, at every table. Build big lookup tables
   beforehand, ship them as files next to your bot, and load them at import.
-- At startup a spare copy of your bot plays three made-up hands and is thrown away,
+- At startup a spare copy of your bot plays three made-up turns and is thrown away,
   so first-run costs don't land on a real decision; your constructor runs twice.
 """
 

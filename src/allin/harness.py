@@ -15,7 +15,7 @@ import sys
 import traceback
 from typing import BinaryIO
 
-from allin.bot import Action, GameState, Move
+from allin.bot import Action, Bot, GameState, Move
 from allin.loading import BotLoadError, load_bot_class
 from allin.protocol import MAX_REPLY_BYTES, ProtocolError, decode, encode, state_from_json
 
@@ -140,7 +140,7 @@ def warm_up_states() -> tuple[GameState, ...]:
     )
 
 
-def _warm_up(spare: object) -> None:
+def _warm_up(spare: Bot) -> None:
     """Pay first-run costs (imports, numpy's first calls, the bot's own code) before the
     first real decision. Whatever the spare copy returns or raises is ignored."""
     for state in warm_up_states():

@@ -27,6 +27,8 @@ def load_bot_class(path: str | Path) -> type[Bot]:
     if str(path.parent) not in sys.path:
         sys.path.insert(0, str(path.parent))
     spec = importlib.util.spec_from_file_location(f"_allin_bot_{next(_counter)}", path)
+    if spec is None or spec.loader is None:
+        raise BotLoadError(f"{path.name} isn't a .py file")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     classes = [

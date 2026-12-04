@@ -22,14 +22,14 @@ If you see a table of points, you're ready.
 
 ## Write a bot
 
-Copy `examples/starter_bot.py` to start. A bot is one class with an `act(state)` method that returns an action. Everything it can see and do is listed at the top of the starter. `allin.cards` has helpers for hand strength.
+Copy `examples/starter_bot.py` to a file of your own, such as `my_bot.py`, to start. Don't edit or commit the kit's files, so `git pull` works on the night. A bot is one class with an `act(state)` method that returns an action. Everything it can see and do is listed at the top of the starter. `allin.cards` has helpers for hand strength.
 
 Test it:
 
 ```sh
-uv run allin play my_bot.py                                   # 100 tables against the house bots
+uv run allin play my_bot.py                                         # 100 tables against the house bots
 uv run allin play my_bot.py --against tag,examples/starter_bot.py   # pick the opponents
-uv run allin play my_bot.py --show 1                          # print every hand of table 1
+uv run allin play my_bot.py --show 1                                # print every hand of table 1
 ```
 
 The house bots are `tag` (tight-aggressive), `caller` (calls everything) and `random`.
@@ -57,7 +57,7 @@ Use your private link from our emails. Set your bot's name there before the nigh
 
 ## The twist
 
-At 4:20pm on the night we reveal a twist that changes the game. Run `git pull` in this folder to get it.
+At 4:20pm on the night we reveal a twist that changes the game. Run `git pull` in this folder to get it. If git refuses, clone the kit again into a new folder and copy your bot across.
 
 ---
 
