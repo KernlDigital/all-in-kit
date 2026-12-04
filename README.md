@@ -57,7 +57,7 @@ Use your private link from our emails. Name your bot there on the night. Uploads
 
 ## The twist
 
-At 4:20pm on the night we reveal a twist that changes the game. Run `git pull` in this folder to get it. If git refuses, clone the kit again into a new folder and copy your bot across.
+At 4:15pm on the night we reveal a twist that changes the game. Run `git pull` in this folder to get it. If git refuses, clone the kit again into a new folder and copy your bot across.
 
 ---
 
