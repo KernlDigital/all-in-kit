@@ -53,7 +53,7 @@ The house bots are `tag` (tight-aggressive), `caller` (calls everything) and `ra
 
 ## Submitting
 
-Use your private link from our emails. Set your bot's name there before the night. Uploads open at 4:30pm. Upload a `.py`, or a zip of up to 4MB with `bot.py` at the top. Each upload is checked, and your newest one that passes plays practice tables against the other teams until 6pm, when it's locked in for the final.
+Use your private link from our emails. Name your bot there on the night. Uploads open at 4:30pm. Upload a `.py`, or a zip of up to 4MB with `bot.py` at the top. Each upload is checked, and your newest one that passes plays practice tables against the other teams until 6pm, when it's locked in for the final.
 
 ## The twist
 
