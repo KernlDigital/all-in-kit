@@ -58,7 +58,7 @@ class Limits:
     backstop_us: int = 20_000  # wall time per decision, however little CPU it used
     stuck_us: int = 10_000  # spent on one unanswered request before the bot counts as stuck
     stuck_wall_us: int = 250_000  # the same, for a process timed by the wall clock (locally)
-    stuck_behind: int = 10  # or this many requests unanswered
+    stuck_behind: int = 10  # or this many requests unanswered, or pauses in a row longer than the backstop
     startup_us: int = 1_000_000  # CPU time to import and construct the bot (not applied locally)
     startup_wall_us: int = 5_000_000
     deaths: int = 3  # at one table, before the bot is retired
@@ -81,6 +81,8 @@ _EXIT_GRACE_S = 0.1  # how long a process that closed its channel gets to finish
 _COARSE_S = 0.016 if sys.platform == "win32" else 0.0
 _POLL_S = 0.0001
 _END = object()  # queued by the reader thread at end of file
+TOO_SLOW = "too slow"  # the start of a death for spending far too long on one move
+_REPLIED_LATE = object()  # its reply came in after the backstop
 
 
 class ChannelClosed(Exception):
@@ -305,12 +307,14 @@ class SandboxedBot(Bot):
         self.died_in_hand: int | None = None
         self.last_timing = Timing(0)
         self.startup_usage_us = 0  # the current process's usage when it became ready
+        self.clock_us = 0  # wall time spent starting its processes and waiting for their replies
         self._process: BotProcess | None = None  # None until it starts, and after it dies or fails to
         self._start_failure: str | None = None  # why the last start failed, until that's reported
         self._dead_output: list[str] = []  # from the processes that have died
         self._unkilled: list[BotProcess] = []  # dead processes that killing failed on, tried again by close
         self._last_id = 0  # requests to each process are numbered from 1
         self._pending: dict[int, int] = {}  # unanswered request -> usage when it was sent
+        self._slow_pauses = 0  # the current process's latest pauses in a row that outlasted the backstop
 
     def start(self) -> None:
         """Launch the bot and wait for it to be ready. If the bot doesn't start, the reason
@@ -338,8 +342,8 @@ class SandboxedBot(Bot):
             self._drain(proc)
         except ChannelClosed:
             self._died(hand, proc.exit_reason())
-        if self._stuck(proc):
-            self._died(hand, "stuck")
+        if stuck := self._stuck(proc):
+            self._died(hand, stuck)
 
         start = proc.usage_us()  # read while it's still paused, so all the CPU it uses counts
         try:
@@ -360,14 +364,16 @@ class SandboxedBot(Bot):
             raise
         used = proc.usage_us() - start  # only trusted now the process is paused
         self.last_timing = Timing(_now_us() - began, used if proc.measures_cpu else None)
-        if self._stuck(proc):
-            self._died(hand, "stuck")
+        if stuck := self._stuck(proc):
+            self._died(hand, stuck)
+        self.clock_us += self.last_timing.wall_us
 
         limits = self.limits
-        if answer is None and used < limits.decision_us:  # only the wall clock ran out
-            backstop = _ms(limits.backstop_us)
-            raise BotProblem(TIMEOUT, f"no reply within the {backstop} backstop (used {used}µs of CPU)")
-        if answer is None or used > limits.decision_us:
+        late = answer is None or answer is _REPLIED_LATE
+        if late and used < limits.decision_us:  # only the wall clock ran out
+            what = "no reply within" if answer is None else "replied after"
+            raise BotProblem(TIMEOUT, f"{what} the {_ms(limits.backstop_us)} backstop (used {used}µs of CPU)")
+        if late or used > limits.decision_us:
             raise BotProblem(TIMEOUT, f"over the {_ms(limits.decision_us)} limit (used {used}µs)")
         if isinstance(answer, BotRaised):
             raise BotProblem(ERROR, answer.traceback)
@@ -401,6 +407,7 @@ class SandboxedBot(Bot):
         it didn't. Raises RunnerError if the process couldn't be launched or set up."""
         self._last_id = 0
         self._pending = {}
+        self._slow_pauses = 0
         began = _now_us()
         try:
             proc = self._process = self.launcher.launch(self.bot, self.limits)
@@ -428,6 +435,8 @@ class SandboxedBot(Bot):
                 reason = error if isinstance(error, str) else f"sent {_UNREADABLE}"
             else:
                 reason = f"sent {_UNREADABLE}"
+        finally:
+            self.clock_us += _now_us() - began
         self._discard_process()
         return reason
 
@@ -462,22 +471,32 @@ class SandboxedBot(Bot):
 
     def _exchange(
         self, proc: BotProcess, state: GameState, start: int, began: int
-    ) -> Action | NotAnAction | BotRaised | None:
+    ) -> Action | NotAnAction | BotRaised | object | None:
         """Send the request and wait, within the budget, for its reply. Returns the parsed
-        reply, or None if the budget ran out. The process is paused when this returns."""
+        reply, None if the budget ran out first, or _REPLIED_LATE if the reply came in after the
+        backstop. The process is paused when this returns.
+
+        Pausing the bot doesn't count toward the backstop: the kernel can take tens of
+        milliseconds to freeze even an idle bot, while its woken threads wait for a CPU to
+        stop on. A bot that holds up its own freeze is caught as stuck instead (_pause)."""
         self._last_id += 1
         request = self._last_id
         proc.send({"type": "act", "id": request, "state": state_to_json(state)})
         self._pending[request] = start
         limits = self.limits
+        pausing = 0  # µs spent pausing it, which isn't its time
         while True:
             remaining = min(
-                limits.decision_us - (proc.usage_us() - start), limits.backstop_us - (_now_us() - began)
+                limits.decision_us - (proc.usage_us() - start),
+                limits.backstop_us - (_now_us() - began - pausing),
             )
             message = proc.receive(max(remaining, 0))
             if message is None:  # waited out the budget
-                proc.pause()
-                if proc.usage_us() - start >= limits.decision_us or _now_us() - began >= limits.backstop_us:
+                pausing += self._pause(proc)
+                if (
+                    proc.usage_us() - start >= limits.decision_us
+                    or _now_us() - began - pausing >= limits.backstop_us
+                ):
                     return None
                 proc.resume()  # it was waiting for the CPU, not computing: give it the rest
                 continue
@@ -490,11 +509,23 @@ class SandboxedBot(Bot):
                 if replied_to < request:  # a late reply: discard it
                     if remaining > 0:
                         continue
-                    proc.pause()  # the budget ran out while late replies kept coming
+                    self._pause(proc)  # the budget ran out while late replies kept coming
                     return None
                 answer = parse_decision(message)
-            proc.pause()
-            return answer
+            replied = _now_us() - began - pausing
+            self._pause(proc)
+            return answer if replied < limits.backstop_us else _REPLIED_LATE
+
+    def _pause(self, proc: BotProcess) -> int:
+        """Pause the bot after its turn, and return how long that took in µs. A bot can hold
+        up its own freeze by keeping a thread in uninterruptible I/O, so pauses longer than
+        the whole backstop count toward stuck while they come one after another."""
+        began = _now_us()
+        proc.pause()
+        took = _now_us() - began
+        # A loaded host freezes an honest bot slowly now and then, so only a run of them counts.
+        self._slow_pauses = self._slow_pauses + 1 if took >= self.limits.backstop_us else 0
+        return took
 
     def _drain(self, proc: BotProcess) -> None:
         """Take the late replies that arrived since the last decision. The reader queues at
@@ -520,23 +551,28 @@ class SandboxedBot(Bot):
         """Replies come in order, so a reply answers its own request and every earlier one."""
         self._pending = {r: usage for r, usage in self._pending.items() if r > request}
 
-    def _stuck(self, proc: BotProcess) -> bool:
-        """Whether the bot has spent too long on its oldest unanswered request, or has too
-        many unanswered. Usage is read while the process is paused. The wall clock can't tell
-        a bot that's computing from one waiting for the CPU, or from a wait that ran late, so
-        a process timed by it gets the longer ``stuck_wall_us``."""
+    def _stuck(self, proc: BotProcess) -> str | None:
+        """Why the bot is stuck, if it is: it has spent too long on its oldest unanswered request,
+        or has too many unanswered, or too many slow pauses in a row. Usage is read while the process is
+        paused. The wall clock can't tell a bot that's computing from one waiting for the CPU, or
+        from a wait that ran late, so a process timed by it gets the longer ``stuck_wall_us``."""
         limits = self.limits
-        if len(self._pending) >= limits.stuck_behind:
-            return True
+        if len(self._pending) >= limits.stuck_behind or self._slow_pauses >= limits.stuck_behind:
+            return "stuck"
         oldest = next(iter(self._pending.values()), None)  # requests are pending in the order sent
         limit = limits.stuck_us if proc.measures_cpu else limits.stuck_wall_us
-        return oldest is not None and proc.usage_us() - oldest >= limit
+        if oldest is not None and proc.usage_us() - oldest >= limit:
+            # Teams read this: say it was too slow, not that it crashed.
+            allowed = f"{limits.decision_us / 1000:g}ms"
+            return f"{TOO_SLOW}: used over {limit // 1000}ms on one move, and the limit is {allowed}"
+        return None
 
     def _died(self, hand_number: int, reason: str) -> NoReturn:
         """Kill the process, count the death, and report it. The bot gives up the rest of
         this hand, and restarts in a later one unless that was its last death."""
         self._discard_process()
         self._start_failure = None
+        self.clock_us += self.last_timing.wall_us  # of the decision it died in; 0 if it died before one
         self.deaths += 1
         self.died_in_hand = hand_number
         if self.deaths >= self.limits.deaths:

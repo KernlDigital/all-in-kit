@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gc
 import math
+import numbers
 import os
 import random
 import sys
@@ -62,6 +63,15 @@ def _decision(request_id: object, result: object) -> dict:
     kind, amount = result.kind, result.amount
     if not isinstance(kind, str):
         return _returned(request_id, result)
+    try:  # numpy's numbers aren't ints or floats, and JSON can't carry them
+        if isinstance(amount, bool):
+            pass
+        elif isinstance(amount, numbers.Integral):
+            amount = int(amount)
+        elif isinstance(amount, numbers.Real):
+            amount = float(amount)
+    except Exception:
+        pass
     finite = (
         isinstance(amount, int | float)
         and not isinstance(amount, bool)

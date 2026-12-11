@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Sequence
+from itertools import combinations
 
 RANKS = "23456789TJQKA"
 
@@ -63,3 +64,32 @@ def _has_straight(ranks: Sequence[int]) -> bool:
     if 14 in present:
         present.add(1)  # an ace also plays low
     return any(all(top - k in present for k in range(5)) for top in present)
+
+
+# ---- Lowball: the lowest hand wins -------------------------------------------------
+
+# Aces are low, so an ace is 1 here; straights and flushes don't count.
+LOW_VALUE = {r: i + 2 for i, r in enumerate("23456789TJQK")} | {"A": 1}
+_SHAPES = {(1, 1, 1, 1, 1): 0, (2, 1, 1, 1): 1, (2, 2, 1): 2, (3, 1, 1): 3, (3, 2): 4, (4, 1): 5}
+
+
+def low_rank(cards: Sequence[str]) -> tuple[int, ...]:
+    """How good the best five of these cards are as a low hand: compare two with <, and lower wins.
+
+    A-2-3-4-5 is the best, (0, 5, 4, 3, 2, 1). The first number is 0 with no pair, then 1 for a
+    pair, 2 two pair, 3 three of a kind, 4 a full house, 5 four of a kind. The rest are the ranks
+    that decide ties, with an ace as 1: paired ranks first (three of a kind before a pair), then
+    the others, each highest first. So 2-2-K-Q-J is (1, 2, 13, 12, 11) and K-K-K-2-2 is (4, 13, 2).
+    """
+    values = [LOW_VALUE[card[0]] for card in cards]
+    if len(values) < 5:
+        raise ValueError("low_rank needs at least five cards")
+    distinct = sorted(set(values))
+    if len(distinct) >= 5:  # the five lowest different ranks make the best hand
+        return (0, *reversed(distinct[:5]))
+    return min(_low_key(five) for five in combinations(values, 5))
+
+
+def _low_key(five: Sequence[int]) -> tuple[int, ...]:
+    groups = sorted(Counter(five).items(), key=lambda kv: (-kv[1], -kv[0]))
+    return (_SHAPES[tuple(n for _, n in groups)], *(value for value, _ in groups))

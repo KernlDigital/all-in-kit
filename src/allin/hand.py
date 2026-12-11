@@ -16,7 +16,7 @@ from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from pokerkit import Automation, Card, Deck, NoLimitTexasHoldem, State
+from pokerkit import Automation, BettingStructure, Card, Deck, Opening, RegularLowHand, State, Street
 
 from allin.bot import CALL, CHECK, FOLD, RAISE, Action, Bot, GameState, Move
 
@@ -33,6 +33,10 @@ AUTOMATIONS = (
     Automation.CHIPS_PUSHING,
     Automation.CHIPS_PULLING,
 )
+
+# The twist: hold'em's deal and betting, but the lowest hand wins (ace-to-five: aces low,
+# straights and flushes don't count, A-2-3-4-5 is best). Records say so, as replays need the same.
+HAND_TYPE = RegularLowHand
 
 
 ERROR = "error"  # the bot raised an exception
@@ -115,8 +119,9 @@ def play_hand(
     def by_seat(values, sitting_out):
         return tuple(values[player[seat]] if seat in player else sitting_out for seat in range(seats))
 
-    state = NoLimitTexasHoldem.create_state(
-        AUTOMATIONS, True, 0, blinds, blinds[1], [stacks[seat] for seat in order], len(order)
+    state = State(
+        AUTOMATIONS, Deck.STANDARD, (HAND_TYPE,), _streets(blinds[1]), BettingStructure.NO_LIMIT,
+        True, 0, blinds, 0, [stacks[seat] for seat in order], len(order),
     )
     state.deck_cards = deque(shuffled_deck(seed))
 
@@ -188,6 +193,16 @@ def play_hand(
         final_stacks=by_seat(state.stacks, 0),
         problems=tuple(problems),
         timings=tuple(timings),
+    )
+
+
+def _streets(min_bet: int) -> tuple[Street, ...]:
+    """No-limit hold'em's streets: two hole cards, then the flop, turn and river."""
+    return (
+        Street(False, (False, False), 0, False, Opening.POSITION, min_bet, None),
+        Street(True, (), 3, False, Opening.POSITION, min_bet, None),
+        Street(True, (), 1, False, Opening.POSITION, min_bet, None),
+        Street(True, (), 1, False, Opening.POSITION, min_bet, None),
     )
 
 

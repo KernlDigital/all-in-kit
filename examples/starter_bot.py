@@ -1,4 +1,15 @@
-"""A starter bot: legal and sensible, but easy to beat. Copy it and make it better.
+"""A starter bot for the twist: legal, but easy to beat. Copy it and make it better.
+
+The twist is lowball: the lowest hand wins. Aces are low, straights and flushes don't count,
+and A-2-3-4-5 is the best hand. Any pair is worse than any hand without one. Everything else,
+from the deal and the betting to the blinds and the points, is the same as before.
+
+`allin.cards.low_rank(cards)` scores the best five of five to seven cards as a low hand. Compare
+two scores with <: the lower one wins. A-2-3-4-5 is (0, 5, 4, 3, 2, 1). The first number is 0
+with no pair (1 for a pair, up to 5 for four of a kind), and the rest are the ranks, with an ace
+as 1: paired ranks first (three of a kind before a pair), then the others, each highest first.
+So 2-2-K-Q-J is (1, 2, 13, 12, 11) and K-K-K-2-2 is (4, 13, 2). `allin.cards.LOW_VALUE` gives
+each rank's value ("A" is 1, "K" is 13).
 
 Play it against the house bots with:
 
@@ -35,7 +46,8 @@ How it's run on the night:
   when that's free), and your bot keeps its memory.
 - If it crashes, it restarts for its next hand with its memory gone. Three crashes and
   it folds for the rest of that table.
-- It can import the standard library, allin and numpy, nothing else.
+- It can import the standard library, numpy, and allin.bot, allin.cards and allin.house,
+  nothing else.
 - It gets 1 second of computing time to start, at every table. Build big lookup tables
   beforehand, ship them as files next to your bot, and load them at import.
 - At startup a spare copy of your bot plays three made-up turns and is thrown away,
@@ -43,17 +55,17 @@ How it's run on the night:
 """
 
 from allin.bot import Action, Bot
-from allin.cards import PAIR, category, chen
+from allin.cards import LOW_VALUE, low_rank
 
 
 class StarterBot(Bot):
     def act(self, state):
         if state.street == "preflop":
-            strength = chen(state.hole_cards)  # 20 for aces, about 10+ is strong
-            if strength >= 9 and state.min_raise_to is not None:
-                return Action.raise_to(state.min_raise_to)
-            if strength >= 6 and state.to_call <= 2 * state.big_blind:
-                return Action.call()
-        elif category(state.hole_cards + state.board) >= PAIR and state.to_call <= state.pot // 3:
-            return Action.call()  # any pair, even one that's only on the board
+            low, high = sorted(LOW_VALUE[card[0]] for card in state.hole_cards)
+            if low != high and high <= 6 and state.to_call <= 2 * state.big_blind:
+                return Action.call()  # two different low cards: see a flop
+        else:
+            shape, top, *_ = low_rank(state.hole_cards + state.board)
+            if shape == 0 and top <= 9 and state.to_call <= state.pot // 3:
+                return Action.call()  # no pair, nine or lower: keep going if it's cheap
         return Action.check() if state.to_call == 0 else Action.fold()
